@@ -1,3 +1,26 @@
+# MDCx v1.1.3
+
+发布日期：2026-12-19
+
+> 本 fork 独立版本线的第十个发行版，应用名 `mdcx-K4nM1n9`。
+> 本版修复`所有来源均无数据`时失败清单原因为空的问题，并补记直接上游仓库已不可访问的说明。
+
+## 修复
+
+- **刮削无数据时失败清单原因为空**：所有来源都没有匹配数据时，`file_crawler._call_crawlers` 直接返回 `None`，`scraper` 的 `if res is None` 分支也不写错误缓冲，失败清单的`失败原因`为空。现在写入一句可读结论：`未刮削到数据：{番号}（{类型}）；{站点}: {原因}；…`，同时记入普通日志（`🔴` 行）。
+- **原因脱敏与去重**：共用 `_sanitize_reason`（URL → `[URL]`、API Token → `[已隐藏]`、截断 160 字）；同一站点多条观测只留信息量最大的一条，整句上限 300 字；URL 截断到中文分号为止，不再吞掉后续站点结论。
+- **`error_summary` 新增可选参数 `include_not_found`**：默认关闭，既有质量摘要行为不变。
+
+## 文档
+
+- README 与软件内说明页：直接上游 `Marcus515J/mdcx` 已不可访问（2026-12-12 核查返回 404），链接改为纯文本，并注记谱系以上游 Hazard804/mdcx 与 changelog 为准。
+
+## 验证边界
+
+- 新增 `tests/test_scrape_no_result_reason.py` 8 个用例：脱敏、NOT_FOUND 默认排除、中文分号截断、每站去重、无报告回退、超长截断、写双缓冲、保留既有 nfo 提示。
+- 相关回归 122 passed（`test_file_crawler_runtime` / `test_scrape_quality` / `test_scraper_metadata_processing` / `test_scraper_remain_list`）；ruff check 与 format 全过。
+- 未改 ThePornDB 匹配算法、站点列表与默认配置。
+
 # MDCx v1.1.2
 
 发布日期：2026-12-11
