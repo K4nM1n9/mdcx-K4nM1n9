@@ -23095,7 +23095,7 @@ code { font-family: Consolas, Menlo, monospace; background-color: #f3f4f6; paddi
 &lt;p&gt;本软件基于以下开源项目演进开发，特此向各阶段原作者与贡献者致谢：&lt;/p&gt;
 &lt;ul&gt;
   &lt;li&gt;&lt;b&gt;本分支维护仓库：&lt;/b&gt;&lt;a href="https://github.com/K4nM1n9/mdcx-K4nM1n9"&gt;https://github.com/K4nM1n9/mdcx-K4nM1n9&lt;/a&gt;&lt;/li&gt;
-  &lt;li&gt;&lt;b&gt;本分支直接上游仓库：&lt;/b&gt;&lt;a href="https://github.com/Marcus515J/mdcx"&gt;https://github.com/Marcus515J/mdcx&lt;/a&gt;（v1.3.x 版本线）&lt;/li&gt;
+  &lt;li&gt;&lt;b&gt;本分支直接上游仓库：&lt;/b&gt;Marcus515J/mdcx（v1.3.x 版本线；该仓库现已不可访问，谱系以更上游 Hazard804/mdcx 为准）&lt;/li&gt;
   &lt;li&gt;&lt;b&gt;更上游仓库：&lt;/b&gt;&lt;a href="https://github.com/Hazard804/mdcx"&gt;https://github.com/Hazard804/mdcx&lt;/a&gt;&lt;/li&gt;
   &lt;li&gt;&lt;b&gt;MDCx 上游仓库：&lt;/b&gt;&lt;a href="https://github.com/sqzw-x/mdcx"&gt;https://github.com/sqzw-x/mdcx&lt;/a&gt;（及早期历史分发 &lt;a href="https://github.com/anyabc/something/releases"&gt;https://github.com/anyabc/something/releases&lt;/a&gt;）&lt;/li&gt;
   &lt;li&gt;&lt;b&gt;AVDC-GUI（GUI 原作者 moyy996，早期说明与历史版本出处）：&lt;/b&gt;&lt;a href="https://github.com/moyy996/AVDC"&gt;https://github.com/moyy996/AVDC&lt;/a&gt;（历史旧版发布页：&lt;a href="https://github.com/moyy996/AVDC/releases"&gt;AVDC Releases&lt;/a&gt;、历史教程：&lt;a href="https://github.com/moyy996/AVDC/blob/master/README.md"&gt;AVDC README&lt;/a&gt;，注意非本仓库当前安装包）&lt;/li&gt;

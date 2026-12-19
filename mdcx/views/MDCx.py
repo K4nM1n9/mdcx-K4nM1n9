@@ -11381,7 +11381,7 @@ class Ui_MDCx(object):
 "<p>本软件基于以下开源项目演进开发，特此向各阶段原作者与贡献者致谢：</p>\n"
 "<ul>\n"
 "  <li><b>本分支维护仓库：</b><a href=\"https://github.com/K4nM1n9/mdcx-K4nM1n9\">https://github.com/K4nM1n9/mdcx-K4nM1n9</a></li>\n"
-"  <li><b>本分支直接上游仓库：</b><a href=\"https://github.com/Marcus515J/mdcx\">https://github.com/Marcus515J/mdcx</a>（v1.3.x 版本线）</li>\n"
+"  <li><b>本分支直接上游仓库：</b>Marcus515J/mdcx（v1.3.x 版本线；该仓库现已不可访问，谱系以更上游 Hazard804/mdcx 为准）</li>\n"
 "  <li><b>更上游仓库：</b><a href=\"https://github.com/Hazard804/mdcx\">https://github.com/Hazard804/mdcx</a></li>\n"
 "  <li><b>MDCx 上游仓库：</b><a href=\"https://github.com/sqzw-x/mdcx\">https://github.com/sqzw-x/mdcx</a>（及早期历史分发 <a href=\"https://github.com/anyabc/something/releases\">https://github.com/anyabc/something/releases</a>）</li>\n"
 "  <li><b>AVDC-GUI（GUI 原作者 moyy996，早期说明与历史版本出处）：</b><a href=\"https://github.com/moyy996/AVDC\">https://github.com/moyy996/AVDC</a>（历史旧版发布页：<a href=\"https://github.com/moyy996/AVDC/releases\">AVDC Releases</a>、历史教程：<a href=\"https://github.com/moyy996/AVDC/blob/master/README.md\">AVDC README</a>，注意非本仓库当前安装包）</li>\n"
