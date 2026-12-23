@@ -21,6 +21,41 @@ from ..utils import convert_half
 from .media_resource import MediaResourceContext
 
 
+def _is_amazon_age_warning_page(html_content: str) -> bool:
+    """判断详情页是否为 Amazon 成人内容年龄确认页。
+
+    年龄确认页没有商品主图（landingImage），会拦住详情字段解析；日文/中文页面文案不同，
+    同时检查常见明文提示。
+    """
+    if not html_content:
+        return False
+    if "警告:アダルトコンテンツ" in html_content or "警告：アダルトコンテンツ" in html_content:
+        return True
+    return "アダルトコンテンツ" in html_content and "landingImage" not in html_content
+
+
+async def _get_amazon_detail_html_with_age_gate(detail_url: str) -> tuple[bool, str]:
+    """获取 Amazon 详情页 HTML；命中年龄确认页时改用 black-curtain 入口重试一次。
+
+    年龄确认页拿不到商品字段，用详情页 ASIN 拼 black-curtain 保存资格入口再请求一次，
+    多数情况下可直接返回商品页。
+    """
+    success, html_detail = await get_amazon_data(detail_url)
+    if not success or not html_detail or not _is_amazon_age_warning_page(html_detail):
+        return success, html_detail
+    matched = re.search(r"/dp/([^/?&#]+)", detail_url)
+    if not matched:
+        return success, html_detail
+    detail_page_asin = matched.group(1)
+    LogBuffer.log().write(f"\n 🔎 Amazon 详情页触发年龄确认：改用 black-curtain 入口重试 {detail_page_asin}")
+    age_gate_url = (
+        "https://www.amazon.co.jp/black-curtain/save-eligibility/black-curtain?returnUrl=/dp/"
+        + detail_page_asin
+        + "&ref=nb_sb_noss"
+    )
+    return await get_amazon_data(age_gate_url)
+
+
 def _set_amazon_match_state(result: CrawlersResult, *, is_hard: bool, reason: str, url: str = "") -> None:
     result.amazon_match_is_hard = is_hard
     result.amazon_match_reason = reason
@@ -1226,7 +1261,7 @@ async def get_big_pic_by_amazon(
         if candidate["detail_checked"] or not candidate["detail_url"]:
             candidate["detail_checked"] = True
             return
-        success, html_detail = await get_amazon_data(str(candidate["detail_url"]))
+        success, html_detail = await _get_amazon_detail_html_with_age_gate(str(candidate["detail_url"]))
         candidate["detail_checked"] = True
         if not success or not html_detail:
             return
