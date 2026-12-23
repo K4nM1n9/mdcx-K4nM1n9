@@ -6,6 +6,7 @@ from itertools import chain
 from typing import TYPE_CHECKING
 
 from ..config.enums import FixedScrapingType
+from ..config.manager import manager
 from ..config.models import Language, Website
 from ..gen.field_enums import CrawlerResultFields
 from ..manual import ManualConfig
@@ -16,6 +17,7 @@ from ..models.log_buffer import LogBuffer
 from ..models.types import CrawlerInput, CrawlerResponse, CrawlerResult, CrawlersResult, CrawlTask, score_to_10
 from ..number import is_uncensored
 from ..utils.dataclass import update
+from ..utils.western import looks_like_western_path
 from .actor_quality import valid_actor_names, valid_suren_actor_names
 from .mosaic import is_guochan_mosaic, is_plain_uncensored_mosaic, normalize_mosaic
 from .scrape_quality import REQUIRED_FIELDS
@@ -118,8 +120,10 @@ def classify_scrape_task(task_input: CrawlTask, config: "Config", use_fixed_type
             return ScrapeClassification(FixedScrapingType.AUTO, "auto")
         raise Exception(f"未识别的 FC2 番号: {file_number}")
 
-    if re.search(r"[^.]+\.\d{2}\.\d{2}\.\d{2}", file_number) or (
-        "欧美" in file_path_str and "东欧美" not in file_path_str
+    if (
+        re.search(r"[^.]+\.\d{2}\.\d{2}\.\d{2}", file_number)
+        or ("欧美" in file_path_str and "东欧美" not in file_path_str)
+        or looks_like_western_path(file_path, escape_strings=manager.computed.escape_string_list)
     ):
         return ScrapeClassification(FixedScrapingType.OUMEI, "auto", sites=config.website_oumei)
 
@@ -616,6 +620,19 @@ class FileScraper:
         if len(all_res) == 0:
             return None
 
+        # 站点返回的番号（配合巢状字段聚合结果，供 prefer_site_number 覆盖文件名番号）：
+        # 非 prefer 站点最终仍会沿用文件名番号，但这里保留原始值与来源供判断
+        for site in type_sites:
+            site_result = next(
+                (data for (key_site, _), data in all_res.items() if key_site == site and data.number),
+                None,
+            )
+            if site_result is not None:
+                reduced.number = site_result.number
+                reduced.base_number = getattr(site_result, "base_number", "")
+                reduced.field_sources[CrawlerResultFields.NUMBER] = site.value
+                break
+
         if classification.scraping_type == FixedScrapingType.SUREN:
             self._resolve_suren_actors(
                 reduced,
@@ -774,6 +791,31 @@ class FileScraper:
         res.work_actor_source_names = _collect_work_actor_source_names([web_data_json])
         return res
 
+    async def _use_site_number(self, res: CrawlersResult) -> bool:
+        """是否用爬虫返回的番号覆盖文件名识别出的番号.
+
+        欧美内容没有固定番号体系, 文件名通常是「系列.日期.标题」这类自由拼写, 番号识别
+        常常退化为整个文件名; 此时站点用「系列.日期」生成的编号才是可用于命名的标识,
+        否则命名模板 `{{ number }}` 渲染出的仍是原文件名, 表现为「刮削成功但名称没变」.
+        """
+        if not res.number:
+            return False
+        site_name = res.field_sources.get(CrawlerResultFields.NUMBER, "")
+        if not site_name:
+            return False
+        try:
+            website = Website(site_name)
+        except ValueError:
+            return False
+        try:
+            crawler = await self.crawler_provider.get(website)
+        except Exception:
+            # 取不到爬虫实例时保守退回原番号, 不能因为判断开关本身让刮削失败
+            return False
+        # 用 getattr 兜底: 测试替身或第三方爬虫不一定继承当前基类
+        prefer = getattr(crawler, "prefer_site_number", None)
+        return bool(prefer()) if callable(prefer) else False
+
     async def _call_specific_crawler(
         self,
         task_input: CrawlerInput,
@@ -885,9 +927,14 @@ class FileScraper:
         if res is None:
             return None
 
-        number = file_number  # res.number 实际上并未设置, 此处取 file_number
+        # 番号默认沿用文件名识别的结果: 日系番号在文件名里就是权威值, 站点返回的规范化
+        # 结果容易在大小写、分隔符上与已有文件库不一致; 只有声明 prefer_site_number 的
+        # 站点(目前是欧美站)才用站点番号覆盖, 否则站点番号会被丢弃, 命名模板渲染出原文件名
+        number = file_number
         if appoint_number:
             number = appoint_number
+        elif await self._use_site_number(res):
+            number = res.number
         res.number = number  # 此处设置
         apply_scrape_classification(res, classification)
 

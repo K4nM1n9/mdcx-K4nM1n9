@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 from .manual import ManualConfig
+from .utils.western import normalize_site, parse_western_stem
 
 UNCENSORED_DIGIT_NUMBER_PATTERN = re.compile(r"^(?P<head>\d{6})(?P<sep>[-_])(?P<tail>\d{2,4})$", re.IGNORECASE)
 UNCENSORED_DIGIT_NUMBER_PREFIX_PATTERN = re.compile(
@@ -44,9 +45,10 @@ def is_uncensored(number: str) -> bool:
     ):
         return True
 
-    # 无码车牌BT,CT,EMP,CCDV,CWP,CWPBD,DSAM,DRC,DRG,GACHI,heydouga,JAV,LAF,LAFBD,HEYZO,KTG,KP,KG,LLDV,MCDV,MKD,MKBD,MMDV,NIP,PB,PT,QE,RED,RHJ,S2M,SKY,SKYHD,SMD,SSDV,SSKP,TRG,TS,xxx-av,YKB
+    # 无码车牌BT,CT,EMP,CCDV,CWP,CWPBD,DSAM,DRC,DRG,GACHI,heydouga,JAV,LAF,LAFBD,HEYZO,KTG,KP,KG,LLDV,MCDV,MKD,MKBD,MMDV,NIP,PB,PT,QE,RED,RHJ,S2M,SKY,SKYHD,SMD,SSDV,SSKP,TRG,TS,xxx-av,YKB,H4610,C0930,H0930
     key_start_word = [
         "BT-",
+        "C0930-",
         "CT-",
         "EMP-",
         "CCDV-",
@@ -56,6 +58,8 @@ def is_uncensored(number: str) -> bool:
         "DRC-",
         "DRG-",
         "GACHI-",
+        "H4610-",
+        "H0930-",
         "heydouga",
         "JAV-",
         "LAF-",
@@ -131,8 +135,8 @@ def get_number_letters(number: str) -> str:
         return "CW3D2D"
     if re.search(r"MCB3D[BD]*-\d{2,}", number_upper):
         return "MCB3D"
-    if re.findall(r"(H4610|C0930|H0930)-[A-Z]+\d{4,}", number_upper):
-        return re.findall(r"(H4610|C0930|H0930)-[A-Z]+\d{4,}", number_upper)[0]
+    if re.findall(r"(H4610|C0930|H0930)-[A-Z]+\d{3,}", number_upper):
+        return re.findall(r"(H4610|C0930|H0930)-[A-Z]+\d{3,}", number_upper)[0]
     result = re.search(r"(\d*[A-Za-z]+)\d*", number)
     return result[1] if result else "未知车牌"
 
@@ -200,11 +204,8 @@ def get_file_number(filepath: str, escape_string_list: list[str], *, recognized_
         file_number = r.group(2)
         return file_number
 
-    elif re.findall(
-        r"([A-Z0-9_]{2,})[-.]2?0?(\d{2}[-.]\d{2}[-.]\d{2})", oumei_filename
-    ):  # 提取欧美番号 sexart.11.11.11
-        result = re.findall(r"([A-Z0-9-]{2,})[-_.]2?0?(\d{2}[-.]\d{2}[-.]\d{2})", oumei_filename)
-        return (long_name(result[0][0].strip("-")) + "." + result[0][1].replace("-", ".")).capitalize()
+    elif western := parse_western_stem(oumei_filename):  # 提取欧美番号 sexart.11.11.11 / site_24_05_01
+        return (normalize_site(western.site) + "." + western.date_short).capitalize()
 
     elif (
         (r := re.search(r"XXX-AV-\d{4,}", filename))  # MKY-A-11111
@@ -231,7 +232,7 @@ def get_file_number(filepath: str, escape_string_list: list[str], *, recognized_
             file_number = filename
 
     elif r := re.search(
-        r"(H4610|C0930|H0930)-[A-Z]+\d{4,}", filename
+        r"(H4610|C0930|H0930)-[A-Z]+\d{3,}", filename
     ):  # 提取H4610-ki111111 c0930-ki221218 h0930-ori1665
         file_number = r.group()
 

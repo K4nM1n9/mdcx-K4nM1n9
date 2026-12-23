@@ -3,7 +3,7 @@
 发布日期：2026-12-23
 
 > 本 fork 独立版本线的第十一个发行版，应用名 `mdcx-K4nM1n9`。
-> 本版借鉴上游 Hazard804/mdcx 2026-12-10 ~ 12-21 的三项运行期修复：avbase 搜索/预告片回退、ThePornDB 哈希开关一致性、TPDB 元数据（厂牌兜底与演员性别）。
+> 本版分三批借鉴上游 Hazard804/mdcx 2026-12-10 ~ 12-21 的更新：avbase/TPDB 三项修复、avwikidb 源与 Amazon 年龄门、欧美 ThePornDB 刮削链路整体升级到上游 220261221 版本。
 
 ## 修复
 
@@ -17,17 +17,24 @@
 - **avwikidb.com 刮削源**（上游 `55d77b1654`）：新增 `mdcx/crawlers/avwikidb.py`，搜索走 `/search?q=` 并精确校验番号，解析 Next.js 数据与 JSON-LD 的标题、简介、演员真名、导演、类型、日期、时长、评分、厂商、系列；图片复用 DMM 高清升级与回退，MGS 图片还原，FANZA 预告片探活。**手动启用**：只注册站点与下拉/重刮入口，不加入默认站点优先级，现有配置不受影响。
 - **Amazon 年龄确认页重试**（上游 `e53cffc8` 的年龄门部分）：详情页命中 Amazon 成人年龄确认页时，改走 black-curtain 入口重试一次；Jubei 辅助搜索未取。
 
+## 欧美刮削（Batch3）
+
+- **ThePornDB 刮削链路整体换成上游 220261221 版本**（`1caab71d`、`9bddf612`、`409e3981`、`fe0f4dd592`、`524fb109`、`569cab46`）：本地抽帧 PHASH 兜底（汉明距离 + 时长校验）、`parse` 多轮降级查询、RapidFuzz 标题+演员幂集评分、同日同站唯一番号、发布名噪音/重音归一化、转义字符串（如 `489155.com@` 前缀）生效。
+- **站点番号覆盖链**：`file_crawler` 聚合时保留站点 `number`/`base_number`，只有声明 `prefer_site_number` 的站点（ThePornDB）才覆盖文件名番号；NFO 的 `originaltitle`/`sorttitle` 用基础番号（`EvilAngel.26.11.09`），文件与目录命名仍用唯一番号（避免同日多作品撞路径）。
+- **分类补齐**：`classify_scrape_task` 增加 `looks_like_western_path` 判定，无日期的欧美名与 `父目录欧美、文件名日系` 的路径不再误落有码分类。
+- **新增依赖**：`rapidfuzz==4.0.1`、`unidecode==1.4.0`（`mdcx/utils/western.py`、`mdcx/utils/phash.py`；PHASH 用 PyAV 抽帧，不需要外部 ffmpeg 可执行文件）。
+
 ## 留待后续
 
-- 上游 12-21 的欧美 PHASH / 模糊匹配重写（`1caab71d`、`9bddf612`、`409e3981`、`524fb109`、`569cab46`）依赖上游新增的 `mdcx/utils/western.py`、`phash.py`、`rapidfuzz`/`unidecode`，且需要 `site_number/base_number` 覆盖链；本版不取，安排为独立的 Batch3。
-- Jubei Amazon 辅助搜索：jubei.jp 在本机实测被 Cloudflare 403，且上游注明需日本节点，暂缓；其余 avwikidb 之外的来源与 LLM 拒答四层判定留后续。
+- Jubei Amazon 辅助搜索：jubei.jp 在本机实测被 Cloudflare 403，且上游注明需日本节点，暂缓；LLM 拒答四层判定与其余非本批来源留后续。
 
 ## 验证
 
 - Batch1：`tests/crawlers` + `tests/test_file_crawler_runtime.py` + `tests/test_scrape_no_result_reason.py` = 628 passed / 4 skipped；`tests/crawlers` 单独 566 passed / 4 skipped。
 - Batch2：`tests/crawlers` 单独 599 passed / 4 skipped（566 + avwikidb 33）；`test_amazon_age_gate` 与 Amazon 相关 12 passed；`test_website_single_options` / `test_config_conversion` / `test_ui_terms` / `test_fork_patches` 与目标测试合计 80 passed。
-- 真实站点只读验证：`fetch_meta.py --sites avbase` 对 HMN-919、START-641 均命中；avwikidb 用 MDCx web 层请求 `search?q=HMN-919` 返回 200 并解析出标题/演员/日期/时长/封面。
-- 本机 ruff 0.15.12：Batch1 与 Batch2 改动的 Python 文件 `format`/`check` 全过；CI（PR #29）全量 1853 passed / 14 skipped。
+- Batch3：`tests/crawlers` 627 passed / 4 skipped（TPDB 测试替换后净增 28）；欧美相关（`test_phash` / `test_western_number` / `test_western_parsing` / `test_site_number_override` / `test_naming_template` / `test_nfo_rating`）与分类回归合计 861 passed / 4 skipped。
+- 真实站点只读验证：`fetch_meta.py --sites avbase` 对 HMN-919、START-641 均命中；avwikidb 用 MDCx web 层请求 `search?q=HMN-919` 返回 200 并解析出标题/演员/日期/时长/封面；ThePornDB 用真实 token 只读端到端解析 `BrazzersExxtra.24.12.05...`，得到唯一番号与 `base_number`。
+- 本机 ruff 0.15.12：三批改动的 Python 文件 `format`/`check` 全过；Batch1/2 CI 全量 1853 passed / 14 skipped。
 
 # MDCx v1.1.3
 
