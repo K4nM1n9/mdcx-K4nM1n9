@@ -1,0 +1,11 @@
+source: master @ v1.1.4 (commit 982a3aa6)
+fetched: 2026-12-23
+module: mdcx-K4nM1n9 (fork, content-independent; upstream credit preserved)
+user config: JP4-115-LocalAI.json
+release: https://github.com/K4nM1n9/mdcx-K4nM1n9/releases/tag/v1.1.4
+exe: mdcx-K4nM1n9-v1.1.4-windows-x86_64.exe
+exe bytes: 163736852
+sha256: 67435f59ac9dc940a1684441210393f3f07b33d12839a008b1126698d5c8392d
+lineage: v1.1.3...v1.1.4 ahead 3 / behind 0
+build: workflow run 51296926604, all steps success
+owner: K4nM1n9
