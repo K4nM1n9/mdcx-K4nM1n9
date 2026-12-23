@@ -12,17 +12,22 @@
 - **ThePornDB 哈希开关**（上游 `f567d9d382`）：`不使用Hash值匹配数据` 对 `scenes` / `movies` 一致生效；此前 movies 分支强制走 oshash。
 - **ThePornDB 元数据**（上游 `fe0f4dd592` 的 read_data 部分）：`studio` 按 `network.name → parent.name → 站点名` 逐级兜底；演员性别优先 `parent.extras.gender`、缺失读顶层 `extra.gender`，并统一 `lower()=="male"` 判断，减少男演员混入 `actors`。
 
+## 新增
+
+- **avwikidb.com 刮削源**（上游 `55d77b1654`）：新增 `mdcx/crawlers/avwikidb.py`，搜索走 `/search?q=` 并精确校验番号，解析 Next.js 数据与 JSON-LD 的标题、简介、演员真名、导演、类型、日期、时长、评分、厂商、系列；图片复用 DMM 高清升级与回退，MGS 图片还原，FANZA 预告片探活。**手动启用**：只注册站点与下拉/重刮入口，不加入默认站点优先级，现有配置不受影响。
+- **Amazon 年龄确认页重试**（上游 `e53cffc8` 的年龄门部分）：详情页命中 Amazon 成人年龄确认页时，改走 black-curtain 入口重试一次；Jubei 辅助搜索未取。
+
 ## 留待后续
 
 - 上游 12-21 的欧美 PHASH / 模糊匹配重写（`1caab71d`、`9bddf612`、`409e3981`、`524fb109`、`569cab46`）依赖上游新增的 `mdcx/utils/western.py`、`phash.py`、`rapidfuzz`/`unidecode`，且需要 `site_number/base_number` 覆盖链；本版不取，安排为独立的 Batch3。
-- avwikidb 新源、Jubei Amazon 封面、LLM 拒答四层判定：列入后续批次，未随本版。
+- Jubei Amazon 辅助搜索：jubei.jp 在本机实测被 Cloudflare 403，且上游注明需日本节点，暂缓；其余 avwikidb 之外的来源与 LLM 拒答四层判定留后续。
 
 ## 验证
 
-- `tests/crawlers` + `tests/test_file_crawler_runtime.py` + `tests/test_scrape_no_result_reason.py`：628 passed, 4 skipped。
-- `tests/test_config_conversion.py`、`tests/test_fork_patches.py` 与两个目标测试文件：48 passed。
-- 真实站点只读验证：`fetch_meta.py --sites avbase` 对 HMN-919、START-641 均命中标题/演员/标签。
-- 本机无 ruff，格式自查未跑；改动只涉及 4 个文件（两个爬虫 + 两个测试）。
+- Batch1：`tests/crawlers` + `tests/test_file_crawler_runtime.py` + `tests/test_scrape_no_result_reason.py` = 628 passed / 4 skipped；`tests/crawlers` 单独 566 passed / 4 skipped。
+- Batch2：`tests/crawlers` 单独 599 passed / 4 skipped（566 + avwikidb 33）；`test_amazon_age_gate` 与 Amazon 相关 12 passed；`test_website_single_options` / `test_config_conversion` / `test_ui_terms` / `test_fork_patches` 与目标测试合计 80 passed。
+- 真实站点只读验证：`fetch_meta.py --sites avbase` 对 HMN-919、START-641 均命中；avwikidb 用 MDCx web 层请求 `search?q=HMN-919` 返回 200 并解析出标题/演员/日期/时长/封面。
+- 本机 ruff 0.15.12：Batch1 与 Batch2 改动的 Python 文件 `format`/`check` 全过；CI（PR #29）全量 1853 passed / 14 skipped。
 
 # MDCx v1.1.3
 
