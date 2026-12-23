@@ -55,6 +55,34 @@ def _build_data() -> CrawlersResult:
     return data
 
 
+@pytest.mark.asyncio
+async def test_write_nfo_uses_base_number_for_titles_and_unique_number_for_num(monkeypatch, tmp_path):
+    """NFO 标题类字段用基础番号展示，<num> 仍写唯一番号保证整理时能还原."""
+    _configure_nfo_writer(monkeypatch)
+    monkeypatch.setattr(
+        nfo_module.manager.config,
+        "nfo_include_new",
+        [NfoInclude.ORIGINALTITLE, NfoInclude.SORTTITLE],
+    )
+    file_info = _build_file_info(tmp_path)
+    data = _build_data()
+    data.number = "EvilAngel.26.11.09.ChloeAmourDpThreesome"
+    data.base_number = "EvilAngel.26.11.09"
+    data.title = "标题"
+    data.originaltitle = "Chloe Amour DP Threesome"
+
+    nfo_file = tmp_path / "ABC-123.nfo"
+    assert await nfo_module.write_nfo(file_info, data, nfo_file, tmp_path, update=True) is True
+    root = etree.fromstring(nfo_file.read_bytes())
+    assert root.findtext("num") == "EvilAngel.26.11.09.ChloeAmourDpThreesome"
+    assert root.findtext("originaltitle") == "EvilAngel.26.11.09 Chloe Amour DP Threesome"
+    assert root.findtext("sorttitle") == "EvilAngel.26.11.09 Chloe Amour DP Threesome"
+
+    read_back, _ = await nfo_module.get_nfo_data(tmp_path / "ABC-123.mp4", "fallback")
+    assert read_back is not None
+    assert read_back.originaltitle == "Chloe Amour DP Threesome"
+
+
 def test_score_to_10():
     assert score_to_10("4.20", "5") == "8.4"
     assert score_to_10("4.53", "5") == "9.06"
