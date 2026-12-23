@@ -1,3 +1,29 @@
+# MDCx v1.1.4
+
+发布日期：2026-12-23
+
+> 本 fork 独立版本线的第十一个发行版，应用名 `mdcx-K4nM1n9`。
+> 本版借鉴上游 Hazard804/mdcx 2026-12-10 ~ 12-21 的三项运行期修复：avbase 搜索/预告片回退、ThePornDB 哈希开关一致性、TPDB 元数据（厂牌兜底与演员性别）。
+
+## 修复
+
+- **avbase 搜索解析**（上游 `c09a5624f4`）：固定 XPath 落空时依次回退到 `__NEXT_DATA__` 的 `pageProps.works` 与作品链接（排除 `/works/date`、`/works/recent`、`/works/categories`）；固定 XPath 命中不再要求结果 ID 含冒号；保留本 fork 的按目标番号匹配优先兜底。
+- **avbase 图片/预告片**：封面 `image_url` 为空时回退 `thumbnail_url`；预告片改为 `sample_movie_url` 优先、`trailer_url` 兜底。
+- **ThePornDB 哈希开关**（上游 `f567d9d382`）：`不使用Hash值匹配数据` 对 `scenes` / `movies` 一致生效；此前 movies 分支强制走 oshash。
+- **ThePornDB 元数据**（上游 `fe0f4dd592` 的 read_data 部分）：`studio` 按 `network.name → parent.name → 站点名` 逐级兜底；演员性别优先 `parent.extras.gender`、缺失读顶层 `extra.gender`，并统一 `lower()=="male"` 判断，减少男演员混入 `actors`。
+
+## 留待后续
+
+- 上游 12-21 的欧美 PHASH / 模糊匹配重写（`1caab71d`、`9bddf612`、`409e3981`、`524fb109`、`569cab46`）依赖上游新增的 `mdcx/utils/western.py`、`phash.py`、`rapidfuzz`/`unidecode`，且需要 `site_number/base_number` 覆盖链；本版不取，安排为独立的 Batch3。
+- avwikidb 新源、Jubei Amazon 封面、LLM 拒答四层判定：列入后续批次，未随本版。
+
+## 验证
+
+- `tests/crawlers` + `tests/test_file_crawler_runtime.py` + `tests/test_scrape_no_result_reason.py`：628 passed, 4 skipped。
+- `tests/test_config_conversion.py`、`tests/test_fork_patches.py` 与两个目标测试文件：48 passed。
+- 真实站点只读验证：`fetch_meta.py --sites avbase` 对 HMN-919、START-641 均命中标题/演员/标签。
+- 本机无 ruff，格式自查未跑；改动只涉及 4 个文件（两个爬虫 + 两个测试）。
+
 # MDCx v1.1.3
 
 发布日期：2026-12-19

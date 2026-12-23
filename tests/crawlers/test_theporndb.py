@@ -4,7 +4,7 @@ import pytest
 from mdcx.config.enums import Language, Switch, Website
 from mdcx.config.manager import manager
 from mdcx.crawlers.base import get_crawler
-from mdcx.crawlers.theporndb import TheporndbCrawler
+from mdcx.crawlers.theporndb import TheporndbCrawler, read_data
 from mdcx.models.types import CrawlerInput
 
 
@@ -137,3 +137,105 @@ async def test_theporndb_crawler_continues_search_when_hash_misses(monkeypatch: 
 
 def test_theporndb_crawler_is_registered():
     assert get_crawler(Website.THEPORNDB) is TheporndbCrawler
+
+
+class RecordingTheporndbClient:
+    """记录每个请求地址的假客户端，用于断言是否发出过哈希请求。"""
+
+    def __init__(self, handler):
+        self.handler = handler
+        self.urls = []
+
+    async def get_json(self, url, **kwargs):
+        self.urls.append(url)
+        return self.handler(url)
+
+
+@pytest.mark.asyncio
+async def test_theporndb_crawler_movies_respect_no_hash_switch(monkeypatch: pytest.MonkeyPatch):
+    """勾选「不使用Hash值匹配数据」后，movies 分支也不再请求 /hash/。"""
+    monkeypatch.setattr(oshash, "oshash", lambda file_path: "fakehash")
+    old_token = manager.config.theporndb_api_token
+    old_switch_on = list(manager.config.switch_on)
+    manager.config.theporndb_api_token = "token"
+    manager.config.switch_on = [*manager.config.switch_on, Switch.THEPORNDB_NO_HASH]
+
+    def handle(url: str):
+        return {"data": []}, ""
+
+    client = RecordingTheporndbClient(handle)
+    try:
+        crawler = TheporndbCrawler(client=client)
+        res = await crawler.run(_file_input())
+    finally:
+        manager.config.theporndb_api_token = old_token
+        manager.config.switch_on = old_switch_on
+
+    assert res.debug_info.error is not None
+    assert res.data is None
+    # movies 分支确实走到过（改用文件名搜索），只是不再发哈希请求
+    assert any("/movies?" in url for url in client.urls)
+    assert not any("/hash/" in url for url in client.urls)
+
+
+@pytest.mark.asyncio
+async def test_theporndb_crawler_movies_uses_hash_when_switch_off(monkeypatch: pytest.MonkeyPatch):
+    """未勾选该开关时，movies 仍可通过 oshash 命中。"""
+    monkeypatch.setattr(oshash, "oshash", lambda file_path: "fakehash")
+    old_token = manager.config.theporndb_api_token
+    old_switch_on = list(manager.config.switch_on)
+    manager.config.theporndb_api_token = "token"
+    manager.config.switch_on = [switch for switch in manager.config.switch_on if switch != Switch.THEPORNDB_NO_HASH]
+
+    def handle(url: str):
+        if url == "https://api.theporndb.net/movies/hash/fakehash":
+            return {"data": _api_data("movie-hash", "movies", title="Movie By Hash")}, ""
+        if "/hash/" in url:
+            return None, "HTTP 404"
+        if "?" in url:
+            return {"data": []}, ""
+        return None, "HTTP 404"
+
+    client = RecordingTheporndbClient(handle)
+    try:
+        crawler = TheporndbCrawler(client=client)
+        res = await crawler.run(_file_input())
+    finally:
+        manager.config.theporndb_api_token = old_token
+        manager.config.switch_on = old_switch_on
+
+    assert res.debug_info.error is None
+    assert res.data is not None
+    assert res.data.title == "Movie By Hash"
+    assert "https://api.theporndb.net/movies/hash/fakehash" in client.urls
+
+
+def test_read_data_uses_extra_gender_when_parent_missing():
+    """parent 为空的演员（如部分男演员）性别在 extra.gender，不能把男演员并入 actors。"""
+    data = _api_data("slug", "scenes")
+    data["performers"] = [
+        {"name": "Chloe Amour", "parent": {"extras": {"gender": "Female"}}},
+        {"name": "Milan", "parent": None, "extra": {"gender": "Male"}},
+        {"name": "Vince Karter", "extra": {"gender": "Male"}},
+        {"name": "Jane Doe", "extra": {"gender": "female"}},
+    ]
+    res = read_data(data, "scenes")
+    assert res.actors == ["Chloe Amour", "Jane Doe"]
+    assert res.all_actors == ["Chloe Amour", "Milan", "Vince Karter", "Jane Doe"]
+
+
+def test_read_data_falls_back_studio_to_parent_then_site():
+    """network → parent → 站点名 逐级兜底，独立站点不再得到空 studio。"""
+    assert read_data(_api_data("slug", "scenes"), "scenes").studio == "Network A"
+
+    data = _api_data("slug", "scenes")
+    data["site"] = {"name": "Evil Angel", "short_name": "evilangel", "parent": {"name": "Parent Studio"}}
+    res = read_data(data, "scenes")
+    assert res.studio == "Parent Studio"
+    assert res.publisher == "Parent Studio"
+
+    data["site"] = {"name": "Evil Angel", "short_name": "evilangel"}
+    res = read_data(data, "scenes")
+    assert res.series == "Evil Angel"
+    assert res.studio == "Evil Angel"
+    assert res.publisher == "Evil Angel"

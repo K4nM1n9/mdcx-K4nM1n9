@@ -90,10 +90,18 @@ def read_data(data, kind: TheporndbKind):
         series = data["site"]["name"]
     except Exception:
         series = ""
-    try:
-        studio = data["site"]["network"]["name"]
-    except Exception:
-        studio = ""
+    # 站点层级：network 为顶层厂牌，parent 为上级站点；独立站点两者都可能为空，
+    # 此时回退到站点名本身，避免 studio / publisher 字段恒空
+    studio = ""
+    site_obj = data.get("site") if isinstance(data.get("site"), dict) else {}
+    network = site_obj.get("network")
+    parent = site_obj.get("parent")
+    if isinstance(network, dict) and network.get("name"):
+        studio = str(network["name"])
+    elif isinstance(parent, dict) and parent.get("name"):
+        studio = str(parent["name"])
+    elif series:
+        studio = str(series)
     publisher = studio
     # 接口返回 directors 数组，早期按单数 director 对象取值导致导演恒空。
     directors = iter_names(data.get("directors"))
@@ -112,12 +120,19 @@ def read_data(data, kind: TheporndbKind):
         if not name:
             continue
         all_actor_list.append(name)
-        # 单条早期条目缺 parent.extras.gender 时按演员保留，不再截断后续演员
-        try:
-            gender = each["parent"]["extras"]["gender"]
-        except (KeyError, TypeError):
-            gender = ""
-        if gender != "Male":
+        # 性别优先取 parent.extras.gender；部分演员 parent 为空（如男演员 Milan），
+        # 真实性别在顶层 extra.gender，取不到时才按演员保留，避免脏数据截断后续演员
+        gender = ""
+        parent = each.get("parent")
+        if isinstance(parent, dict):
+            extras = parent.get("extras")
+            if isinstance(extras, dict):
+                gender = str(extras.get("gender") or "")
+        if not gender:
+            extra = each.get("extra")
+            if isinstance(extra, dict):
+                gender = str(extra.get("gender") or "")
+        if gender.lower() != "male":
             actor_list.append(name)
     number = get_number(series, release, title)
     return CrawlerData(
@@ -295,7 +310,8 @@ class TheporndbCrawler(BaseCrawler):
         hash_data = None
 
         if not real_url:
-            use_hash = kind == "movies" or Switch.THEPORNDB_NO_HASH not in manager.config.switch_on
+            # 开关「不使用Hash值匹配数据」对 scenes / movies 一视同仁，包括 oshash 兜底
+            use_hash = Switch.THEPORNDB_NO_HASH not in manager.config.switch_on
             if use_hash:
                 try:
                     file_hash = oshash.oshash(file_path)
