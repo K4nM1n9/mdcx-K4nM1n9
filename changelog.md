@@ -15,7 +15,7 @@
 ## 新增
 
 - **avwikidb.com 刮削源**（上游 `55d77b1654`）：新增 `mdcx/crawlers/avwikidb.py`，搜索走 `/search?q=` 并精确校验番号，解析 Next.js 数据与 JSON-LD 的标题、简介、演员真名、导演、类型、日期、时长、评分、厂商、系列；图片复用 DMM 高清升级与回退，MGS 图片还原，FANZA 预告片探活。**手动启用**：只注册站点与下拉/重刮入口，不加入默认站点优先级，现有配置不受影响。
-- **Amazon 年龄确认页重试**（上游 `e53cffc8` 的年龄门部分）：详情页命中 Amazon 成人年龄确认页时，改走 black-curtain 入口重试一次；Jubei 辅助搜索未取。
+- **Amazon 年龄确认页重试**（上游 `e53cffc8` 的年龄门部分）：详情页命中 Amazon 成人年龄确认页时，改走 black-curtain 入口重试一次；Jubei 辅助搜索按 Camden 决定不加入。
 
 ## 欧美刮削（Batch3）
 
@@ -24,9 +24,10 @@
 - **分类补齐**：`classify_scrape_task` 增加 `looks_like_western_path` 判定，无日期的欧美名与 `父目录欧美、文件名日系` 的路径不再误落有码分类。
 - **新增依赖**：`rapidfuzz==4.0.1`、`unidecode==1.4.0`（`mdcx/utils/western.py`、`mdcx/utils/phash.py`；PHASH 用 PyAV 抽帧，不需要外部 ffmpeg 可执行文件）。
 
-## 留待后续
+## 明确不加入（Camden 决定）
 
-- Jubei Amazon 辅助搜索：jubei.jp 在本机实测被 Cloudflare 403，且上游注明需日本节点，暂缓；LLM 拒答四层判定与其余非本批来源留后续。
+- **Jubei Amazon 辅助搜索**：本机实测 `jubei.jp` 被 Cloudflare 403（且上游注明需日本节点）；**Camden 决定不加入本 fork，不再作为待办**。
+- **LLM 拒答四层判定**：本地 uncensored 模型 + 本 fork 已有的拒答前缀重试配置已够用；**Camden 决定不加入本 fork，不再作为待办**。
 
 ## 验证
 
