@@ -2865,7 +2865,7 @@ class MyMAinWindow(QMainWindow):
         self.pushButton_save_config_clicked()
         self.pushButton_show_log_clicked()  # 点按钮后跳转到日志页面
         try:
-            executor.submit(update_emby_actor_photo())
+            executor.submit(update_emby_actor_photo(force_retry=True))
         except Exception:
             signal_qt.show_log_text(traceback.format_exc())
 

@@ -76,6 +76,9 @@ class Resources:
         self.icon_wuma_path = self.u("watermark/wuma.png")
 
         self.actor_mapping_data = None  # 演员映射表数据
+        self._actor_mapping_index = None
+        self._actor_mapping_source = None
+        self._actor_mapping_size = -1
         self.info_mapping_data = None  # 信息映射表数据
 
         self._get_or_generate_local_data()
@@ -106,15 +109,31 @@ class Resources:
         # 查询映射表
         xml_actor = self.actor_mapping_data
         if xml_actor is not None and len(xml_actor):
-            actor_name = f",{actor.upper()},"
+            if (
+                self._actor_mapping_index is None
+                or self._actor_mapping_source is not xml_actor
+                or self._actor_mapping_size != len(xml_actor)
+            ):
+                index: dict[str, object] = {}
+                for node in xml_actor.xpath("//a"):
+                    keyword = node.get("keyword") or ""
+                    normalized_keyword = keyword.translate(
+                        str.maketrans(
+                            "abcdefghijklmnopqrstuvwxyzａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ・",
+                            "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ·",
+                        )
+                    )
+                    for token in normalized_keyword.split(","):
+                        if token and token not in index:
+                            index[token] = node
+                self._actor_mapping_index = index
+                self._actor_mapping_source = xml_actor
+                self._actor_mapping_size = len(xml_actor)
+            actor_name = actor.upper()
             for each in ManualConfig.FULL_HALF_CHAR:
                 actor_name = actor_name.replace(each[0], each[1])
-            actor_ob = xml_actor.xpath(
-                '//a[contains(translate(@keyword, "abcdefghijklmnopqrstuvwxyzａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ・", "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ·"), $name)]',
-                name=actor_name,
-            )
-            if actor_ob:
-                actor_ob = actor_ob[0]
+            actor_ob = self._actor_mapping_index.get(actor_name)
+            if actor_ob is not None:
                 actor_data["zh_cn"] = actor_ob.get("zh_cn")
                 actor_data["zh_tw"] = actor_ob.get("zh_tw")
                 actor_data["jp"] = actor_ob.get("jp")

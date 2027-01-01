@@ -35,3 +35,18 @@ def test_get_info_data_keeps_keyword_matching(monkeypatch):
 
     assert info_data["has_name"] is True
     assert info_data["zh_cn"] == "足交"
+
+
+def test_get_actor_data_rebuilds_index_when_mapping_table_changes(monkeypatch):
+    first = etree.fromstring('<html><a jp="甲" zh_cn="演员甲" keyword=",alice,"/></html>')
+    monkeypatch.setattr(resources, "actor_mapping_data", first)
+    assert resources.get_actor_data("ALICE")["zh_cn"] == "演员甲"
+
+    # Replacing the table or appending to it must not reuse entries from the old index.
+    second = etree.fromstring('<html><a jp="乙" zh_cn="演员乙" keyword=",bob,"/></html>')
+    monkeypatch.setattr(resources, "actor_mapping_data", second)
+    assert resources.get_actor_data("BOB")["zh_cn"] == "演员乙"
+    assert resources.get_actor_data("ALICE")["has_name"] is False
+
+    second.append(etree.fromstring('<a jp="丙" zh_cn="演员丙" keyword=",carol,"/>'))
+    assert resources.get_actor_data("CAROL")["zh_cn"] == "演员丙"
