@@ -23,6 +23,8 @@ from ..signals import signal
 from ..utils import get_used_time
 
 JELLYFIN_PERSON_FIELDS = ("Overview", "ProviderIds", "ProductionLocations", "Taglines", "Genres", "Tags")
+ACTOR_SYNC_STATE_FILE = "emby_actor_photo_sync.json"
+ACTOR_FAILED_COOLDOWN_SECONDS = 6 * 3600
 
 
 def _is_jellyfin_server() -> bool:
@@ -63,10 +65,57 @@ async def _get_actor_detail(actor: dict) -> tuple[dict | None, str]:
         return await computed.async_client.get_json(actor_person, headers=headers, use_proxy=False)
 
 
-async def update_emby_actor_photo() -> None:
+def _load_actor_sync_state() -> dict:
+    try:
+        path = resources.u(ACTOR_SYNC_STATE_FILE)
+        if not path.is_file():
+            return {"version": 1, "seen_actors": [], "failed_until": {}}
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict) and data.get("version") == 1:
+            seen = data.get("seen_actors")
+            failed = data.get("failed_until")
+            return {
+                "version": 1,
+                "seen_actors": [str(x) for x in seen] if isinstance(seen, list) else [],
+                "failed_until": {str(k): float(v) for k, v in failed.items()} if isinstance(failed, dict) else {},
+            }
+    except (OSError, ValueError, TypeError):
+        pass
+    return {"version": 1, "seen_actors": [], "failed_until": {}}
+
+
+def _save_actor_sync_state(state: dict) -> None:
+    try:
+        path = resources.u(ACTOR_SYNC_STATE_FILE)
+        if path.is_dir():
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+async def update_emby_actor_photo(
+    *,
+    force_retry: bool = False,
+    scraped_actors: set[str] | None = None,
+) -> None:
     signal.change_buttons_status.emit()
     try:
         _raise_if_stop_requested()
+        state = _load_actor_sync_state()
+        actor_names_to_mark_seen: list[str] = []
+        if scraped_actors is not None:
+            cleaned = {str(name).strip() for name in scraped_actors if str(name).strip()}
+            already_seen = set(state["seen_actors"])
+            now = time.time()
+            due_failed = any(name in state["failed_until"] and state["failed_until"][name] <= now for name in cleaned)
+            if not (cleaned - already_seen) and not due_failed:
+                signal.show_log_text("👩🏻 本次没有新增演员，跳过 Emby 演员头像补全。")
+                return
+            actor_names_to_mark_seen = sorted(cleaned)
         server_type = manager.config.server_type
         if "emby" == server_type:
             signal.show_log_text("👩🏻 开始补全 Emby 演员头像...")
@@ -77,7 +126,18 @@ async def update_emby_actor_photo() -> None:
         gfriends_actor_data = await _get_gfriends_actor_data()
         _raise_if_stop_requested()
         if gfriends_actor_data:
-            await _update_emby_actor_photo_execute(actor_list, gfriends_actor_data)
+            try:
+                await _update_emby_actor_photo_execute(
+                    actor_list,
+                    gfriends_actor_data,
+                    force_retry=force_retry,
+                    failed_until=state["failed_until"],
+                )
+            finally:
+                _save_actor_sync_state(state)
+            if actor_list and actor_names_to_mark_seen:
+                state["seen_actors"] = sorted(set(state["seen_actors"]) | set(actor_names_to_mark_seen))
+                _save_actor_sync_state(state)
     except ActorPhotoTaskStopped:
         signal.show_log_text("⛔️ 演员头像补全已手动停止！")
     finally:
@@ -351,8 +411,16 @@ async def _get_graphis_pic(actor_name: str) -> tuple[Path | None, Path | None, s
     return pic_path, backdrop_path, logs
 
 
-async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_actor_data: dict[str, str]) -> None:
+async def _update_emby_actor_photo_execute(
+    actor_list: list[dict],
+    gfriends_actor_data: dict[str, str],
+    *,
+    force_retry: bool = False,
+    failed_until: dict[str, float] | None = None,
+) -> None:
     start_time = time.time()
+    now = time.time()
+    failed_until = failed_until if failed_until is not None else {}
     emby_on = manager.config.emby_on
     actor_folder = resources.u("actor")
 
@@ -361,6 +429,7 @@ async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_acto
     keep = 0
     fail = 0
     skip = 0
+    cooldown_skip = 0
     count_all = len(actor_list)
     for actor_js in actor_list:
         _raise_if_stop_requested()
@@ -373,10 +442,15 @@ async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_acto
         if " " in actor_name:
             skip += 1
             continue
+        actor_state_key = actor_name
         actor_homepage, actor_person, pic_url, backdrop_url, backdrop_url_0, update_url = _generate_server_url(actor_js)
         if actor_imagetages and EmbyAction.ACTOR_PHOTO_MISS in emby_on:
             # self.show_log_text(f'\n{deal_percent} ✅ {i}/{count_all} 已有头像！跳过！ 👩🏻 {actor_name} \n{actor_homepage}')
+            failed_until.pop(actor_state_key, None)
             skip += 1
+            continue
+        if not force_retry and failed_until.get(actor_state_key, 0) > now:
+            cooldown_skip += 1
             continue
 
         # 获取演员日文名字
@@ -406,6 +480,7 @@ async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_acto
                     keep += 1
                     continue
                 fail += 1
+                failed_until[actor_state_key] = now + ACTOR_FAILED_COOLDOWN_SECONDS
                 continue
         else:
             pass
@@ -419,6 +494,7 @@ async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_acto
             if not await aiofiles.os.path.isfile(file_path):
                 if not await download_file_with_filepath(pic_path, file_path, actor_folder):
                     fail += 1
+                    failed_until[actor_state_key] = now + ACTOR_FAILED_COOLDOWN_SECONDS
                     continue
             pic_path = file_path
         pic_path = cast(Path, pic_path)
@@ -456,6 +532,7 @@ async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_acto
                 f"\n{deal_percent} ✅ {i}/{count_all} 头像更新成功！ 👩🏻 {actor_name}  {logs}\n{actor_homepage}"
             )
             succ += 1
+            failed_until.pop(actor_state_key, None)
         else:
             error_parts = []
             if not pic_ok:
@@ -467,9 +544,12 @@ async def _update_emby_actor_photo_execute(actor_list: list[dict], gfriends_acto
                 f"\n{deal_percent} 🔴 {i}/{count_all} 头像上传失败！ 👩🏻 {actor_name}  {logs}\n{actor_homepage} {err}"
             )
             fail += 1
+            failed_until[actor_state_key] = now + ACTOR_FAILED_COOLDOWN_SECONDS
     signal.show_log_text(
         f"\n\n 🎉🎉🎉 演员头像补全完成！用时: {get_used_time(start_time)}秒 "
-        f"成功: {succ}（更新 {succ} / 保留原图 {keep}）失败: {fail} 跳过: {skip}\n"
+        f"成功: {succ}（更新 {succ} / 保留原图 {keep}）失败: {fail} 跳过: {skip}"
+        + (f" 冷却跳过: {cooldown_skip}" if cooldown_skip else "")
+        + "\n"
     )
 
 

@@ -1,4 +1,6 @@
+import asyncio
 import copy
+import os
 import re
 from dataclasses import dataclass
 from datetime import date
@@ -240,6 +242,97 @@ class FileScraper:
         self.reports: list[SiteReport] = []
         self.raw_result: CrawlersResult | None = None
         self.suren_skipped_actor_sites: list[str] = []
+        self._title_outline_prefetch: asyncio.Task | None = None
+        self._prefetch_snapshot: CrawlersResult | None = None
+        self._prefetch_source: tuple[str, str] = ("", "")
+        self._prefetch_cd_part = ""
+        self._prefetch_number = ""
+        self._prefetch_mosaic = ""
+        self._prefetch_log = ""
+        self._prefetch_error: str | None = None
+        self._classification = None
+
+    def _start_title_outline_prefetch(self, reduced: CrawlersResult, task_input: CrawlTask) -> None:
+        """Start translating title/outline once their final source fields are settled.
+
+        The snapshot is independent from the live result; remaining field lookups can
+        continue while the local model translates. The prefetched text is only accepted
+        if the final source strings still match. This is per-attempt speculative work,
+        not a persistent translation cache.
+        """
+        if self._title_outline_prefetch is not None:
+            return
+        if os.environ.get("PYTEST_CURRENT_TEST"):
+            return
+        tc = manager.config.translate_config
+        if not tc.translate_by or getattr(manager.config, "main_mode", 1) == 4:
+            return
+        if not (reduced.title or reduced.outline):
+            return
+        from .translate import translate_title_outline
+        from .utils import deal_some_field, replace_special_word
+
+        snapshot = copy.deepcopy(reduced)
+        # run() applies _deal_res after _crawl returns. Mirror that normalization here so
+        # entities/ellipsis/dots in the speculative source match the final strings.
+        # Otherwise the prefetched translation would be rejected and paid for twice.
+        _deal_res(snapshot)
+        deal_some_field(snapshot)
+        replace_special_word(snapshot)
+        self._prefetch_snapshot = snapshot
+        self._prefetch_source = (snapshot.title, snapshot.outline)
+        self._prefetch_cd_part = getattr(task_input, "cd_part", "") or ""
+        self._prefetch_number = getattr(task_input, "number", "") or snapshot.number
+        self._prefetch_mosaic = snapshot.mosaic
+
+        async def worker():
+            try:
+                await translate_title_outline(snapshot, self._prefetch_cd_part, self._prefetch_number)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                self._prefetch_error = f"{type(exc).__name__}: {exc}"
+            finally:
+                self._prefetch_log = LogBuffer.log().get()
+
+        self._title_outline_prefetch = asyncio.create_task(worker())
+
+    async def consume_title_outline_prefetch(self, res: CrawlersResult, cd_part: str, movie_number: str) -> bool:
+        task = self._title_outline_prefetch
+        if task is None:
+            return False
+        self._title_outline_prefetch = None
+        try:
+            await task
+        except asyncio.CancelledError:
+            return False
+        if self._prefetch_error:
+            LogBuffer.log().write(f"\n ⚠️ 提前翻译未完成，回退到正常翻译：{self._prefetch_error}")
+            return False
+        snapshot = self._prefetch_snapshot
+        if snapshot is None:
+            return False
+        if (
+            self._prefetch_source != (res.title, res.outline)
+            or self._prefetch_cd_part != (cd_part or "")
+            or self._prefetch_number != (movie_number or "")
+        ):
+            LogBuffer.log().write("\n ⚠️ 提前翻译的原文已变化，未采用，本次按正常流程重新翻译。")
+            return False
+        res.title = snapshot.title
+        res.outline = snapshot.outline
+        res.outline_from = snapshot.outline_from
+        if res.mosaic == self._prefetch_mosaic:
+            res.mosaic = snapshot.mosaic
+        if self._prefetch_log:
+            LogBuffer.log().write(self._prefetch_log)
+        return True
+
+    def cancel_title_outline_prefetch(self) -> None:
+        task = self._title_outline_prefetch
+        self._title_outline_prefetch = None
+        if task is not None and not task.done():
+            task.cancel()
 
     @staticmethod
     def _is_invalid_runtime(value: object) -> bool:
@@ -615,6 +708,8 @@ class FileScraper:
                     break
             else:  # 所有来源都无此字段
                 reduced.field_log += "\n    ⚪ 所有来源均无数据"
+            if field == CrawlerResultFields.ALL_ACTORS:
+                self._start_title_outline_prefetch(reduced, task_input)
 
         # 所有来源均失败
         if len(all_res) == 0:
@@ -923,6 +1018,7 @@ class FileScraper:
 
         # ================================================网站请求结束================================================
         # ======================================超时或未找到返回
+        self._classification = classification
 
         if res is None:
             return None

@@ -3,6 +3,7 @@
 import re
 
 from ..config.enums import FixedScrapingType, Website
+from ..gen.field_enums import CrawlerResultFields
 from ..models.crawl_status import ERROR_STATUSES, CrawlStatus
 from ..models.log_buffer import LogBuffer
 from ..models.types import score_to_10
@@ -71,6 +72,40 @@ async def retryable_sites(scraper, *, include_suren_missing_actors: bool = False
         if not getattr(crawler, "is_stopped", lambda: False)():
             sites.append(report.site)
     return sites
+
+
+def critical_retryable_sites(scraper, scraping_type, result, classification, retry_sites):
+    """Return failed sites that ranked above the chosen source of a required field.
+
+    Errors from optional/lower-priority sites (for example a trailer provider)
+    should not force a whole-movie retry when every required field is already
+    present. A top-priority provider error still qualifies so quality recovery is
+    preserved for the sources that matter.
+    """
+    if not retry_sites or result is None:
+        return []
+    config = getattr(scraper, "config", None)
+    if config is None:
+        return list(retry_sites)
+    type_sites = set(getattr(classification, "sites", None) or [])
+    use_type_field_config = hasattr(classification, "scraping_type") and hasattr(config, "get_type_field_config")
+    retry_set = set(retry_sites)
+    critical = set()
+    for field_name in REQUIRED_FIELDS.get(scraping_type, ()):
+        field = CrawlerResultFields(field_name)
+        f_config = config.get_field_config(field)
+        if use_type_field_config:
+            type_field_config = config.get_type_field_config(classification.scraping_type, field)
+        else:
+            type_field_config = f_config
+        priority = [s.value for s in type_field_config.site_prority if not type_sites or s in type_sites]
+        selected = (getattr(result, "field_sources", {}) or {}).get(field) or ""
+        if selected in priority:
+            higher = set(priority[: priority.index(selected)])
+        else:
+            higher = set(priority)
+        critical.update(retry_set & higher)
+    return [site for site in retry_sites if site in critical]
 
 
 def _sanitize_reason(reason: object, *, limit: int = 160) -> str:

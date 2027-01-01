@@ -64,6 +64,7 @@ from .nfo import get_nfo_data, write_nfo
 from .scrape_quality import (
     QualityDeferred,
     QualityHeld,
+    critical_retryable_sites,
     error_summary,
     missing_required,
     record_no_result,
@@ -179,6 +180,8 @@ class Scraper:
         self._quality_completed_attempts = 0
         self._retry_display_done = 0
         self._suren_avwiki_cache: dict[str, AvwikiActorQueryResult] = {}
+        self._scraped_actors: set[str] = set()
+        self._prefetch_tasks: list[asyncio.Task] = []
 
     def _display_count(self, total: int) -> str:
         count = f"{Flags.scrape_processed}/{total}"
@@ -263,6 +266,12 @@ class Scraper:
         try:
             await self._run(file_mode, movie_list)
         finally:
+            for task in self._prefetch_tasks:
+                if not task.done():
+                    task.cancel()
+            if self._prefetch_tasks:
+                await asyncio.gather(*self._prefetch_tasks, return_exceptions=True)
+                self._prefetch_tasks.clear()
             await self.crawler_provider.close()
             signal.scrape_finished.emit()
 
@@ -483,7 +492,7 @@ class Scraper:
 
         # auto run after scrape
         if EmbyAction.ACTOR_PHOTO_AUTO in manager.config.emby_on:
-            await update_emby_actor_photo()
+            await update_emby_actor_photo(scraped_actors=self._scraped_actors)
         if manager.config.actor_photo_kodi_auto:
             await creat_kodi_actors(True)
 
@@ -893,6 +902,7 @@ class Scraper:
         # 获取已刮削的json_data
         if file_classification is None:
             file_classification = classify_scrape_task(file_info.crawl_task(), manager.config)
+        active_scraper: FileScraper | None = None
         enable_shared_json = "." not in movie_number and file_classification.scraping_type != FixedScrapingType.GUOCHAN
         if self._quality_retrying and file_path in self._quality_pending:
             enable_shared_json = False
@@ -976,6 +986,7 @@ class Scraper:
             crawl_task = file_info.crawl_task()
             crawl_task.media_context = media_context
             scraper = self._quality_pending.get(file_path) or FileScraper(manager.config, self.crawler_provider)
+            active_scraper = scraper
             retried = False
             if self._quality_retrying:
                 async with self._quality_locks.setdefault(movie_number, asyncio.Lock()):
@@ -1011,6 +1022,8 @@ class Scraper:
                         )
             else:
                 res = await scraper.run(crawl_task, file_mode)
+            if getattr(scraper, "_title_outline_prefetch", None) is not None:
+                self._prefetch_tasks.append(scraper._title_outline_prefetch)
             self._check_stop(file_info.file_show_name)
             has_error = any(report.has_quality_error for report in getattr(scraper, "reports", []))
             missing_actors = (
@@ -1057,17 +1070,35 @@ class Scraper:
                     bool(missing_for_batch),
                     scraper.reports,
                 )
-            if (
-                (has_error or missing_actors or suren_missing_actors) and bool(movie_number or file_info.appoint_url)
-            ) or file_path in self._quality_pending:
-                before, original_reports = self._quality_first.setdefault(
-                    file_path, (copy_module.deepcopy(scraper.raw_result), list(scraper.reports))
-                )
-                if not self._quality_retrying and await retryable_sites(
+            raw_result_now = getattr(scraper, "raw_result", None)
+            missing_now = (
+                missing_required(raw_result_now, file_classification.scraping_type)
+                if raw_result_now is not None
+                else []
+            )
+            review_trigger = bool(has_error or missing_actors or suren_missing_actors)
+            needs_quality_review = bool(missing_now or missing_actors or suren_missing_actors)
+            retry_sites = []
+            if review_trigger:
+                retry_sites = await retryable_sites(
                     scraper,
                     include_suren_missing_actors=suren_missing_actors,
                     include_missing_actors=missing_actors,
-                ):
+                )
+                if retry_sites and not needs_quality_review and res is not None:
+                    retry_sites = critical_retryable_sites(
+                        scraper,
+                        file_classification.scraping_type,
+                        res,
+                        getattr(scraper, "_classification", None),
+                        retry_sites,
+                    )
+            should_review = review_trigger and (needs_quality_review or bool(retry_sites))
+            if (should_review and bool(movie_number or file_info.appoint_url)) or file_path in self._quality_pending:
+                before, original_reports = self._quality_first.setdefault(
+                    file_path, (copy_module.deepcopy(scraper.raw_result), list(scraper.reports))
+                )
+                if not self._quality_retrying and retry_sites:
                     self._quality_pending[file_path] = scraper
                     self._quality_by_number[movie_number] = scraper
                     if not has_error and suren_missing_actors:
@@ -1096,6 +1127,8 @@ class Scraper:
                     raise QualityHeld(
                         "必需字段仍缺，留原地：" + ", ".join(missing) + (f"；{details}" if details else "")
                     )
+            elif has_error and not self._quality_retrying:
+                LogBuffer.log().write("\n ℹ️ 可选来源报错，但必填字段已齐，本次不整片重刮")
             if res is None:
                 record_no_result(
                     movie_number,
@@ -1123,7 +1156,13 @@ class Scraper:
         ):
             deal_some_field(res)  # 处理字段
             replace_special_word(res)  # 替换特殊字符
-            await translate_title_outline(res, file_info.cd_part, movie_number)  # 翻译json_data（标题/介绍）
+            prefetched = False
+            if active_scraper is not None:
+                consume_prefetch = getattr(active_scraper, "consume_title_outline_prefetch", None)
+                if callable(consume_prefetch):
+                    prefetched = await consume_prefetch(res, file_info.cd_part, movie_number)
+            if not prefetched:
+                await translate_title_outline(res, file_info.cd_part, movie_number)  # 翻译json_data（标题/介绍）
             deal_some_field(res)  # 再处理一遍字段，翻译后可能出现要去除的内容
             await translate_actor(res, avwiki_result=avwiki_result)  # 映射输出演员名/信息
             translate_info(res, file_info.has_sub, file_info.umr_stage)  # 映射输出标签等信息
@@ -1327,6 +1366,8 @@ class Scraper:
         if not await aiofiles.os.path.exists(thumb_final_path) and await aiofiles.os.path.exists(fanart_final_path):
             other.thumb_path = fanart_final_path
 
+        actors = getattr(res, "all_actors", None) or getattr(res, "actors", None) or []
+        self._scraped_actors.update(str(name).strip() for name in actors if str(name).strip())
         return res, other
 
     def _check_stop(self, show_name: str) -> None:
